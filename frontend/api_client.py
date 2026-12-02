@@ -75,15 +75,37 @@ def _format_http_error(resp: requests.Response) -> str:
     return f"Backend returned HTTP {resp.status_code}."
 
 
+def _resolve_bearer_token(explicit_token: str | None = None) -> str | None:
+    """Resolve active Bearer token from explicit argument or Streamlit session_state."""
+    if explicit_token:
+        return explicit_token
+    try:
+        tok = st.session_state.get("auth_token")
+        return str(tok).strip() if tok else None
+    except Exception:
+        return None
+
+
 def _request(
     method: str,
     url: str,
     json_payload: dict[str, Any] | None = None,
     timeout: int = 30,
+    token: str | None = None,
 ) -> ApiResult:
-    """Execute an HTTP request and handle connection, cold-start timeout, and HTTP errors."""
+    """Execute an HTTP request and handle connection, cold-start timeout, auth, and HTTP errors."""
+    active_token = _resolve_bearer_token(token)
+    req_kwargs: dict[str, Any] = {
+        "method": method,
+        "url": url,
+        "json": json_payload,
+        "timeout": timeout,
+    }
+    if active_token:
+        req_kwargs["headers"] = {"Authorization": f"Bearer {active_token}"}
+
     try:
-        resp = requests.request(method=method, url=url, json=json_payload, timeout=timeout)
+        resp = requests.request(**req_kwargs)
     except requests.exceptions.ConnectionError:
         base = url.rsplit("/", 1)[0]
         return ApiResult(
@@ -148,3 +170,141 @@ def get_recommendations(payload: dict[str, Any], base_url: str | None = None) ->
         json_payload=payload,
         timeout=60,
     )
+
+
+def explain_prediction(payload: dict[str, Any], base_url: str | None = None) -> ApiResult:
+    """Call POST /explain to retrieve SHAP feature contributions for a prediction."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request(
+        "POST",
+        f"{target}/explain",
+        json_payload=payload,
+        timeout=60,
+    )
+
+
+def assess_risk(payload: dict[str, Any], base_url: str | None = None) -> ApiResult:
+    """Call POST /risk-assessment to retrieve conformal interval, risk tier, and drivers."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request(
+        "POST",
+        f"{target}/risk-assessment",
+        json_payload=payload,
+        timeout=60,
+    )
+
+
+def simulate_what_if(payload: dict[str, Any], base_url: str | None = None) -> ApiResult:
+    """Call POST /simulate to run a hypothetical What-If comparison."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request(
+        "POST",
+        f"{target}/simulate",
+        json_payload=payload,
+        timeout=60,
+    )
+
+
+def generate_study_plan(payload: dict[str, Any], base_url: str | None = None) -> ApiResult:
+    """Call POST /study-plan to generate a 7-day or 30-day Gemini study plan."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request(
+        "POST",
+        f"{target}/study-plan",
+        json_payload=payload,
+        timeout=60,
+    )
+
+
+def list_students(subject: str | None = None, base_url: str | None = None) -> ApiResult:
+    """Call GET /students to retrieve persisted student profiles."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    url = f"{target}/students" if not subject else f"{target}/students?subject={subject}"
+    return _request("GET", url, timeout=20)
+
+
+def create_student(payload: dict[str, Any], base_url: str | None = None) -> ApiResult:
+    """Call POST /students to create a student profile."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request("POST", f"{target}/students", json_payload=payload, timeout=20)
+
+
+def get_student(student_id: str, base_url: str | None = None) -> ApiResult:
+    """Call GET /students/{student_id}."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request("GET", f"{target}/students/{student_id}", timeout=20)
+
+
+def save_student_prediction(
+    student_id: str,
+    payload: dict[str, Any],
+    base_url: str | None = None,
+) -> ApiResult:
+    """Call POST /students/{student_id}/predictions."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request(
+        "POST",
+        f"{target}/students/{student_id}/predictions",
+        json_payload=payload,
+        timeout=20,
+    )
+
+
+def record_student_actual_result(
+    student_id: str,
+    payload: dict[str, Any],
+    base_url: str | None = None,
+) -> ApiResult:
+    """Call POST /students/{student_id}/actual-results."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request(
+        "POST",
+        f"{target}/students/{student_id}/actual-results",
+        json_payload=payload,
+        timeout=20,
+    )
+
+
+def get_student_progress(student_id: str, base_url: str | None = None) -> ApiResult:
+    """Call GET /students/{student_id}/progress."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request("GET", f"{target}/students/{student_id}/progress", timeout=20)
+
+
+def save_study_plan_progress(
+    student_id: str,
+    payload: dict[str, Any],
+    base_url: str | None = None,
+) -> ApiResult:
+    """Call POST /students/{student_id}/study-plan-progress."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request(
+        "POST",
+        f"{target}/students/{student_id}/study-plan-progress",
+        json_payload=payload,
+        timeout=20,
+    )
+
+
+def register_user(payload: dict[str, Any], base_url: str | None = None) -> ApiResult:
+    """Call POST /auth/register to create an account and obtain a Bearer token."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request("POST", f"{target}/auth/register", json_payload=payload, timeout=20, token="")
+
+
+def login_user(payload: dict[str, Any], base_url: str | None = None) -> ApiResult:
+    """Call POST /auth/login to authenticate and obtain a short-lived Bearer token."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request("POST", f"{target}/auth/login", json_payload=payload, timeout=20, token="")
+
+
+def fetch_current_user(token: str | None = None, base_url: str | None = None) -> ApiResult:
+    """Call GET /auth/me to verify the active session token."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request("GET", f"{target}/auth/me", timeout=15, token=token)
+
+
+def logout_user(token: str | None = None, base_url: str | None = None) -> ApiResult:
+    """Call POST /auth/logout to revoke the active Bearer token."""
+    target = (base_url or get_default_backend_url()).rstrip("/")
+    return _request("POST", f"{target}/auth/logout", timeout=15, token=token)

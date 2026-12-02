@@ -1,0 +1,141 @@
+{
+  "artifact_version": "1.0.0",
+  "pass_threshold": 10.0,
+  "alpha": 0.2,
+  "target_coverage": 0.8,
+  "split_methodology": "Split conformal regression computed strictly on a 50% calibration slice of the 20% held-out test split (random_state=42), leaving 80% training data and the remaining 50% evaluation slice completely independent.",
+  "tasks": {
+    "Mathematics|early|ml": {
+      "subject": "Mathematics",
+      "scenario": "early",
+      "model_family": "ml",
+      "model_name": "Random Forest Regressor",
+      "n_calibration": 39,
+      "n_evaluation": 40,
+      "q_hat": 5.765,
+      "eval_empirical_coverage": 0.925,
+      "eval_mae": 2.8973,
+      "eval_rmse": 3.4557,
+      "calibration_status": "limited_sample",
+      "limitations": [
+        "Calibration relies on n=39 held-out samples from splitting the original 20% test set 50/50 (discrete quantile step ~2.5%), because the original dataset had no separate third calibration split.",
+        "Early prediction omits prior grades G1 and G2, resulting in a wide conformal half-width (\u00b15.77) reflecting higher grade uncertainty."
+      ]
+    },
+    "Mathematics|late|ml": {
+      "subject": "Mathematics",
+      "scenario": "late",
+      "model_family": "ml",
+      "model_name": "Random Forest Regressor",
+      "n_calibration": 39,
+      "n_evaluation": 40,
+      "q_hat": 1.435,
+      "eval_empirical_coverage": 0.675,
+      "eval_mae": 1.4263,
+      "eval_rmse": 2.228,
+      "calibration_status": "limited_sample",
+      "limitations": [
+        "Calibration relies on n=39 held-out samples from splitting the original 20% test set 50/50 (discrete quantile step ~2.5%), because the original dataset had no separate third calibration split."
+      ]
+    },
+    "Portuguese|early|ml": {
+      "subject": "Portuguese",
+      "scenario": "early",
+      "model_family": "ml",
+      "model_name": "Random Forest Regressor",
+      "n_calibration": 65,
+      "n_evaluation": 65,
+      "q_hat": 3.19,
+      "eval_empirical_coverage": 0.7385,
+      "eval_mae": 2.0972,
+      "eval_rmse": 2.8549,
+      "calibration_status": "limited_sample",
+      "limitations": [
+        "Calibration relies on n=65 held-out samples from splitting the original 20% test set 50/50 (discrete quantile step ~1.5%), because the original dataset had no separate third calibration split.",
+        "Early prediction omits prior grades G1 and G2, resulting in a wide conformal half-width (\u00b13.19) reflecting higher grade uncertainty."
+      ]
+    },
+    "Portuguese|late|ml": {
+      "subject": "Portuguese",
+      "scenario": "late",
+      "model_family": "ml",
+      "model_name": "Linear Regression",
+      "n_calibration": 65,
+      "n_evaluation": 65,
+      "q_hat": 1.2014,
+      "eval_empirical_coverage": 0.8154,
+      "eval_mae": 0.8116,
+      "eval_rmse": 1.4431,
+      "calibration_status": "limited_sample",
+      "limitations": [
+        "Calibration relies on n=65 held-out samples from splitting the original 20% test set 50/50 (discrete quantile step ~1.5%), because the original dataset had no separate third calibration split."
+      ]
+    },
+    "Mathematics|early|keras": {
+      "subject": "Mathematics",
+      "scenario": "early",
+      "model_family": "keras",
+      "model_name": "Keras Sequential NN",
+      "n_calibration": 39,
+      "n_evaluation": 40,
+      "q_hat": 5.9598,
+      "eval_empirical_coverage": 0.875,
+      "eval_mae": 3.1947,
+      "eval_rmse": 3.9709,
+      "calibration_status": "limited_sample",
+      "limitations": [
+        "Calibration relies on n=39 held-out samples from splitting the original 20% test set 50/50 (discrete quantile step ~2.5%).",
+        "Early prediction omits G1 and G2, resulting in a wide conformal half-width (\u00b15.96)."
+      ]
+    },
+    "Mathematics|late|keras": {
+      "subject": "Mathematics",
+      "scenario": "late",
+      "model_family": "keras",
+      "model_name": "Keras Sequential NN",
+      "n_calibration": 39,
+      "n_evaluation": 40,
+      "q_hat": 3.4,
+      "eval_empirical_coverage": 0.875,
+      "eval_mae": 1.9679,
+      "eval_rmse": 2.5755,
+      "calibration_status": "limited_sample",
+      "limitations": [
+        "Calibration relies on n=39 held-out samples from splitting the original 20% test set 50/50 (discrete quantile step ~2.5%)."
+      ]
+    },
+    "Portuguese|early|keras": {
+      "subject": "Portuguese",
+      "scenario": "early",
+      "model_family": "keras",
+      "model_name": "Keras Sequential NN",
+      "n_calibration": 65,
+      "n_evaluation": 65,
+      "q_hat": 3.42,
+      "eval_empirical_coverage": 0.8,
+      "eval_mae": 2.1103,
+      "eval_rmse": 2.856,
+      "calibration_status": "limited_sample",
+      "limitations": [
+        "Calibration relies on n=65 held-out samples from splitting the original 20% test set 50/50 (discrete quantile step ~1.5%).",
+        "Early prediction omits G1 and G2, resulting in a wide conformal half-width (\u00b13.42)."
+      ]
+    },
+    "Portuguese|late|keras": {
+      "subject": "Portuguese",
+      "scenario": "late",
+      "model_family": "keras",
+      "model_name": "Keras Sequential NN",
+      "n_calibration": 65,
+      "n_evaluation": 65,
+      "q_hat": 1.468,
+      "eval_empirical_coverage": 0.8615,
+      "eval_mae": 0.9498,
+      "eval_rmse": 1.5133,
+      "calibration_status": "limited_sample",
+      "limitations": [
+        "Calibration relies on n=65 held-out samples from splitting the original 20% test set 50/50 (discrete quantile step ~1.5%)."
+      ]
+    }
+  }
+}
