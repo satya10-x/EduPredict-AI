@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Tuple
 
 import httpx
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
@@ -35,10 +35,18 @@ class GeminiService:
         self.env_path = self.project_root / ".env"
         self._env_mtime: float | None = None
         if self.env_path.is_file():
-            # At startup, load .env so stale shell values do not override updated project config
-            load_dotenv(self.env_path, override=True)
+            # At startup, load Gemini keys from .env without clobbering DB/auth env vars
+            self._sync_gemini_env_from_file()
             self._env_mtime = self.env_path.stat().st_mtime
         self.model_name = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+
+    def _sync_gemini_env_from_file(self) -> None:
+        """Load only GEMINI_API_KEY and GEMINI_MODEL from .env without overwriting unrelated config."""
+        values = dotenv_values(self.env_path)
+        for key in ("GEMINI_API_KEY", "GEMINI_MODEL"):
+            val = values.get(key)
+            if val is not None:
+                os.environ[key] = val
 
     def _refresh_env_if_changed(self) -> None:
         """Reload .env automatically if the file on disk was modified since last check."""
@@ -46,7 +54,7 @@ class GeminiService:
             return
         current_mtime = self.env_path.stat().st_mtime
         if self._env_mtime != current_mtime:
-            load_dotenv(self.env_path, override=True)
+            self._sync_gemini_env_from_file()
             self._env_mtime = current_mtime
 
     def _get_api_key(self) -> str | None:

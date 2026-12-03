@@ -8,11 +8,24 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.routes.auth import router as auth_router
+from backend.routes.explain import router as explain_router
 from backend.routes.prediction import router as prediction_router
 from backend.routes.recommendation import router as recommendation_router
+from backend.routes.risk import router as risk_router
+from backend.routes.simulation import router as simulation_router
+from backend.routes.students import router as students_router
+from backend.routes.study_plan import router as study_plan_router
 from backend.schemas import HealthResponse
+from backend.services.auth_service import AuthService
 from backend.services.gemini_service import GeminiService
 from backend.services.model_service import ModelService
+from backend.services.risk_service import RiskService
+from backend.services.shap_service import ShapService
+from backend.services.simulation_service import SimulationService
+from backend.services.student_repository import create_student_repository
+from backend.services.student_service import StudentService
+from backend.services.study_plan_service import StudyPlanService
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env", override=False)
@@ -63,10 +76,24 @@ app.add_middleware(
 # Attach shared service instances on app.state
 app.state.model_service = ModelService()
 app.state.gemini_service = GeminiService()
+app.state.shap_service = ShapService()
+app.state.risk_service = RiskService()
+app.state.simulation_service = SimulationService()
+app.state.study_plan_service = StudyPlanService(gemini_service=app.state.gemini_service)
+_shared_student_repository = create_student_repository()
+app.state.student_repository = _shared_student_repository
+app.state.auth_service = AuthService(repository=_shared_student_repository)
+app.state.student_service = StudentService(repository=_shared_student_repository)
 
 # Mount modular route groups
+app.include_router(auth_router)
 app.include_router(prediction_router)
 app.include_router(recommendation_router)
+app.include_router(explain_router)
+app.include_router(risk_router)
+app.include_router(simulation_router)
+app.include_router(study_plan_router)
+app.include_router(students_router)
 
 
 @app.get("/health", response_model=HealthResponse, tags=["System"], summary="Health check")

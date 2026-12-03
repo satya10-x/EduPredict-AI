@@ -26,6 +26,8 @@ __pycache__/
 *.swp
 logs/
 .matplotlib/
+*.sqlite3
+*.db
 
 # macOS System Files
 .DS_Store
