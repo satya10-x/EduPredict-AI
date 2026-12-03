@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import json
+import os
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from google.genai import _transformers as genai_transformers
 from google.genai import errors as genai_errors
 
 from backend.main import app
+from backend.schemas import StudyPlanRequest
 from backend.services.gemini_service import GeminiService
-from backend.services.study_plan_service import StudyPlanService
+from backend.services.study_plan_service import (
+    GeminiGeneratedStudyPlanSchema,
+    StudyPlanService,
+)
 from backend.tests.test_api import sample_student_payload
 
 
@@ -401,3 +407,200 @@ def test_study_plan_malformed_requests_return_422(bad_payload):
     with TestClient(app) as client:
         resp = client.post("/study-plan", json=bad_payload)
     assert resp.status_code == 422
+
+
+def _assert_gemini_schema_has_no_unsupported_facets(schema_node, path: str = "root") -> None:
+    """Recursively ensure no JSON Schema length/item/range constraints remain in Gemini Schema."""
+    for attr in (
+        "min_length",
+        "max_length",
+        "min_items",
+        "max_items",
+        "minimum",
+        "maximum",
+        "defs",
+        "ref",
+    ):
+        assert getattr(schema_node, attr, None) is None, (
+            f"Unsupported Gemini response_schema attribute '{attr}' found at {path}: "
+            f"{getattr(schema_node, attr)}"
+        )
+    if getattr(schema_node, "properties", None):
+        for prop_name, prop_schema in schema_node.properties.items():
+            _assert_gemini_schema_has_no_unsupported_facets(prop_schema, f"{path}.{prop_name}")
+    if getattr(schema_node, "items", None) is not None:
+        _assert_gemini_schema_has_no_unsupported_facets(schema_node.items, f"{path}[]")
+
+
+@pytest.mark.parametrize("duration_days", [7, 30])
+def test_study_plan_gemini_response_schema_omits_unsupported_constraints(monkeypatch, duration_days):
+    """Verify GenerateContentConfig.response_schema strips unsupported facets while keeping all fields."""
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-schema-check-key")
+    captured_configs: list = []
+
+    class SchemaCaptureModels:
+        def generate_content(self, model, contents, config):
+            captured_configs.append(config)
+            return SimpleNamespace(text=json.dumps(make_valid_generated_plan(duration_days)))
+
+    class SchemaCaptureClient:
+        def __init__(self, api_key: str):
+            self.models = SchemaCaptureModels()
+
+    monkeypatch.setattr("backend.services.gemini_service.genai.Client", SchemaCaptureClient)
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/study-plan",
+            json={
+                "subject": "Mathematics",
+                "scenario": "early",
+                "predicted_grade": 12.0,
+                "plan_duration_days": duration_days,
+                "daily_study_minutes": 60,
+            },
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["gemini_status"] == "success"
+    assert len(captured_configs) == 1
+
+    cfg = captured_configs[0]
+    assert cfg.response_mime_type == "application/json"
+    assert cfg.response_schema is GeminiGeneratedStudyPlanSchema
+
+    transformed = genai_transformers.t_schema(None, cfg.response_schema)
+    _assert_gemini_schema_has_no_unsupported_facets(transformed)
+
+    assert set(transformed.required or []) == {"summary", "weekly_goals", "days"}
+    goal_schema = transformed.properties["weekly_goals"].items
+    assert set(goal_schema.required or []) == {
+        "week_number",
+        "goal_title",
+        "measurable_target",
+        "focus_areas",
+    }
+    day_schema = transformed.properties["days"].items
+    assert set(day_schema.required or []) == {
+        "day_number",
+        "topic",
+        "learning_objectives",
+        "tasks",
+        "estimated_study_duration_minutes",
+        "practice_activity",
+        "revision_activity",
+    }
+
+
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        lambda p: p.__setitem__("summary", "   "),
+        lambda p: p["weekly_goals"][0].__setitem__("week_number", 0),
+        lambda p: p["days"][0].__setitem__("estimated_study_duration_minutes", 999),
+        lambda p: p["days"][0].__setitem__("tasks", []),
+        lambda p: p.__setitem__("days", p["days"][:3]),
+    ],
+)
+def test_study_plan_strict_pydantic_validation_enforced_after_gemini_response(monkeypatch, mutator):
+    """Responses passing loose transport types still fail strict GeneratedStudyPlan validation cleanly."""
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-strict-validation-key")
+    bad_plan = make_valid_generated_plan(7)
+    mutator(bad_plan)
+
+    class BadPayloadModels:
+        def generate_content(self, model, contents, config):
+            return SimpleNamespace(text=json.dumps(bad_plan))
+
+    class BadPayloadClient:
+        def __init__(self, api_key: str):
+            self.models = BadPayloadModels()
+
+    monkeypatch.setattr("backend.services.gemini_service.genai.Client", BadPayloadClient)
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/study-plan",
+            json={
+                "subject": "Portuguese",
+                "scenario": "early",
+                "predicted_grade": 11.0,
+                "plan_duration_days": 7,
+                "daily_study_minutes": 60,
+            },
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["gemini_status"] == "error"
+    assert body["study_plan"] is None
+    assert body["model_findings"]["predicted_grade"] == 11.0
+
+
+def test_study_plan_400_invalid_argument_error_handled_cleanly(monkeypatch):
+    """HTTP 400 INVALID_ARGUMENT from Gemini does not retry needlessly and masks secrets."""
+    secret_key = "secret-invalid-arg-key-400"
+    monkeypatch.setenv("GEMINI_API_KEY", secret_key)
+    call_count = {"n": 0}
+
+    class InvalidArgModels:
+        def generate_content(self, model, contents, config):
+            call_count["n"] += 1
+            raise genai_errors.APIError(
+                400,
+                {"error": {"code": 400, "message": f"Invalid schema {secret_key}", "status": "INVALID_ARGUMENT"}},
+            )
+
+    class InvalidArgClient:
+        def __init__(self, api_key: str):
+            self.models = InvalidArgModels()
+
+    monkeypatch.setattr("backend.services.gemini_service.genai.Client", InvalidArgClient)
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/study-plan",
+            json={
+                "subject": "Mathematics",
+                "scenario": "early",
+                "predicted_grade": 12.5,
+                "plan_duration_days": 7,
+                "daily_study_minutes": 60,
+            },
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert call_count["n"] == 1
+    assert body["gemini_status"] == "error"
+    assert body["study_plan"] is None
+    assert "400" in body["message"]
+    assert secret_key not in resp.text
+
+
+@pytest.mark.skipif(
+    os.getenv("RUN_LIVE_GEMINI_TESTS", "").strip().lower() not in {"1", "true", "yes"},
+    reason="Opt-in live Gemini smoke test disabled by default (set RUN_LIVE_GEMINI_TESTS=1 to enable).",
+)
+@pytest.mark.parametrize("duration_days", [7, 30])
+def test_study_plan_live_gemini_smoke_7_and_30_days(duration_days):
+    """Opt-in smoke test calling real Google Gemini API for 7-day and 30-day plans."""
+    gemini = GeminiService()
+    if not gemini.is_configured():
+        pytest.skip("GEMINI_API_KEY not configured for live Gemini smoke test.")
+
+    service = StudyPlanService(gemini_service=gemini)
+    req = StudyPlanRequest(
+        subject="Mathematics",
+        scenario="late",
+        predicted_grade=13.5,
+        model_name="Random Forest Regressor",
+        plan_duration_days=duration_days,
+        daily_study_minutes=60,
+    )
+    res = service.generate_study_plan(req)
+    assert res.gemini_status == "success", f"Live Gemini returned {res.gemini_status}: {res.message}"
+    assert res.study_plan is not None
+    assert len(res.study_plan.days) == duration_days
+    assert [d.day_number for d in res.study_plan.days] == list(range(1, duration_days + 1))
+    assert len(res.study_plan.weekly_goals) >= 1

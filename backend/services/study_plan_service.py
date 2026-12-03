@@ -11,7 +11,7 @@ from typing import Tuple
 import httpx
 from google.genai import errors as genai_errors
 from google.genai import types
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from backend.schemas import (
     FeatureContribution,
@@ -33,6 +33,44 @@ AI_GENERATED_NOTICE = (
     "EduPredict statistical/ML pipelines and cannot be altered by Gemini. Daily study schedules, "
     "objectives, and weekly goals are AI-generated suggestions."
 )
+
+
+class GeminiWeeklyGoalSchema(BaseModel):
+    """Gemini-compatible transport schema for weekly goals (no unsupported JSON Schema facets)."""
+
+    week_number: int = Field(..., description="1-based week number (1 to 5).")
+    goal_title: str = Field(..., description="Short measurable title for the weekly goal.")
+    measurable_target: str = Field(..., description="Concrete measurable target for the week.")
+    focus_areas: list[str] = Field(..., description="Non-empty list of focus topics for the week.")
+
+
+class GeminiStudyPlanDaySchema(BaseModel):
+    """Gemini-compatible transport schema for a daily study schedule entry."""
+
+    day_number: int = Field(..., description="Sequential 1-based day number (1..7 or 1..30).")
+    topic: str = Field(..., description="Primary focus topic for the day.")
+    learning_objectives: list[str] = Field(..., description="Non-empty list of learning objectives.")
+    tasks: list[str] = Field(..., description="Non-empty list of concrete daily study tasks.")
+    estimated_study_duration_minutes: int = Field(
+        ...,
+        description="Total estimated study time in minutes for the day (between 5 and 480).",
+    )
+    practice_activity: str = Field(..., description="Targeted practice exercise for the day.")
+    revision_activity: str = Field(..., description="Active recall or revision activity for the day.")
+
+
+class GeminiGeneratedStudyPlanSchema(BaseModel):
+    """Gemini-compatible transport schema (omits minLength/minItems/maxItems/minimum/maximum)."""
+
+    summary: str = Field(..., description="Concise summary of the personalized study plan.")
+    weekly_goals: list[GeminiWeeklyGoalSchema] = Field(
+        ...,
+        description="Non-empty list of measurable weekly milestones.",
+    )
+    days: list[GeminiStudyPlanDaySchema] = Field(
+        ...,
+        description="Exact sequential list of daily study plan entries covering all requested days.",
+    )
 
 
 class StudyPlanService:
@@ -208,6 +246,14 @@ class StudyPlanService:
             )
         ordered_days = sorted(plan.days, key=lambda d: d.day_number)
         ordered_goals = sorted(plan.weekly_goals, key=lambda g: g.week_number)
+        if not plan.summary.strip():
+            raise ValueError("Study plan summary cannot be blank.")
+        for day in ordered_days:
+            if not day.topic.strip() or not day.practice_activity.strip() or not day.revision_activity.strip():
+                raise ValueError(f"Study plan day {day.day_number} contains blank text fields.")
+        for goal in ordered_goals:
+            if not goal.goal_title.strip() or not goal.measurable_target.strip():
+                raise ValueError(f"Study plan week {goal.week_number} contains blank text fields.")
         return GeneratedStudyPlan(
             summary=plan.summary.strip(),
             weekly_goals=ordered_goals,
@@ -231,9 +277,9 @@ class StudyPlanService:
         )
         config = types.GenerateContentConfig(
             temperature=0.35,
-            max_output_tokens=8192 if expected_days == 30 else 4096,
+            max_output_tokens=16384 if expected_days == 30 else 4096,
             response_mime_type="application/json",
-            response_schema=GeneratedStudyPlan,
+            response_schema=GeminiGeneratedStudyPlanSchema,
             http_options=types.HttpOptions(timeout=int(self.timeout_seconds * 1000)),
         )
         response = client.models.generate_content(
